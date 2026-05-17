@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>高光谱图像压缩</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --accent-hover: #79c0ff;
+    --accent-subtle: rgba(88,166,255,0.12);
+    --danger: #f85149;
+    --success: #3fb950;
+    --r-color: #f85149;
+    --g-color: #3fb950;
+    --b-color: #58a6ff;
+    --radius: 6px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  header {
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    height: 44px;
+  }
+  header h1 { font-size: 0.95rem; font-weight: 600; letter-spacing: 0.3px; }
+  header .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  header .dot.compressing { background: #f0883e; animation: pulse 0.8s ease-in-out infinite; }
+  header .dot.done { background: var(--success); }
+  @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:0.4;} }
+
+  .main-container { display: flex; flex: 1; min-height: 0; }
+
+  /* ─── LEFT ─── */
+  .controls {
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    width: 280px;
+    flex-shrink: 0;
+    padding: 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+  }
+  .controls label {
+    font-size: 0.7rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    font-weight: 700;
+  }
+  .upload-zone {
+    border: 2px dashed var(--border);
+    border-radius: var(--radius);
+    padding: 16px 10px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .upload-zone:hover, .upload-zone.drag-over {
+    border-color: var(--accent);
+    background: var(--accent-subtle);
+    color: var(--accent);
+  }
+  .upload-zone.uploaded { border-color: var(--success); border-style: solid; color: var(--success); background: rgba(63,185,80,0.06); }
+
+  .wl-row { display: flex; align-items: center; gap: 6px; font-size: 0.7rem; color: var(--muted); }
+  .wl-row input[type="file"] { flex:1; font-size:0.68rem; color:var(--muted); }
+  .wl-row input[type="file"]::file-selector-button { background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:4px; padding:2px 6px; font-size:0.66rem; cursor:pointer; }
+
+  .info-tag { font-size: 0.72rem; color: var(--muted); display: flex; justify-content: space-between; }
+  .info-tag span { color: var(--text); font-weight: 600; }
+
+  .method-row { display: flex; gap: 6px; }
+  .method-btn {
+    flex: 1;
+    padding: 6px 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 0.72rem;
+    cursor: pointer;
+    text-align: center;
+    transition: all 0.15s;
+  }
+  .method-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-subtle); }
+  .method-btn:hover { border-color: var(--accent); }
+
+  .level-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .level-btn {
+    flex: 1 1 calc(50% - 5px);
+    padding: 5px 3px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 0.68rem;
+    cursor: pointer;
+    text-align: center;
+    transition: all 0.15s;
+  }
+  .level-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-subtle); }
+  .level-btn:hover { border-color: var(--accent); }
+
+  .custom-row { display: none; flex-direction: column; gap: 6px; margin-top: 2px; }
+  .custom-row.show { display: flex; }
+  .custom-row input, .custom-row select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 4px; padding: 5px 7px; font-size: 0.72rem;
+  }
+  .custom-row select { cursor: pointer; }
+
+  .btn {
+    border: none; border-radius: var(--radius); padding: 8px 14px;
+    font-size: 0.8rem; font-weight: 600; cursor: pointer; width: 100%;
+  }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary:disabled { opacity: 0.35; cursor: not-allowed; }
+  .btn-download { background: var(--success); color: #fff; }
+  .btn-download:hover { opacity: 0.85; }
+  .btn-download:disabled { opacity: 0.35; cursor: not-allowed; }
+
+  hr { border: none; border-top: 1px solid var(--border); }
+
+  /* ─── CENTER ─── */
+  .image-area {
+    flex: 1;
+    background: #010409;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .image-compare {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    gap: 0;
+  }
+  .image-half {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
+  }
+  .image-half:first-child { border-right: 1px solid var(--border); }
+  .image-half .half-label {
+    font-size: 0.66rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 6px 0;
+    flex-shrink: 0;
+  }
+  .image-half .placeholder {
+    color: var(--muted);
+    font-size: 0.78rem;
+    position: absolute;
+    inset: 24px 0 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .image-half img {
+    width: 100%; height: calc(100% - 24px);
+    object-fit: contain;
+    cursor: crosshair;
+    image-rendering: auto;
+    user-select: none;
+    -webkit-user-drag: none;
+    position: absolute;
+    top: 24px;
+  }
+
+  .spectrum-compare {
+    height: 220px;
+    flex-shrink: 0;
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    position: relative;
+    padding: 6px;
+  }
+  .spectrum-compare canvas { width: 100% !important; height: 100% !important; }
+
+  /* ─── RIGHT ─── */
+  .analysis-panel {
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    width: 420px;
+    flex-shrink: 0;
+    padding: 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+  }
+  .analysis-panel h3 {
+    font-size: 0.72rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    font-weight: 700;
+  }
+
+  .stats-cards {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .stat-card {
+    flex: 1 1 calc(50% - 4px);
+    background: var(--bg);
+    border-radius: var(--radius);
+    padding: 8px 10px;
+  }
+  .stat-card .stat-label { font-size: 0.62rem; color: var(--muted); margin-bottom: 2px; }
+  .stat-card .stat-value { font-size: 0.9rem; font-weight: 700; color: var(--accent); }
+  .stat-card .stat-sub { font-size: 0.64rem; color: var(--muted); margin-top: 2px; }
+
+  .chart-box {
+    position: relative;
+    background: var(--bg);
+    border-radius: var(--radius);
+    padding: 4px;
+    min-height: 200px;
+  }
+  .chart-box canvas { width: 100% !important; height: 100% !important; }
+
+  /* Toast */
+  .toast {
+    position: fixed; top: 16px; right: 16px;
+    padding: 8px 16px; border-radius: var(--radius);
+    font-size: 0.8rem; font-weight: 600; z-index: 1000;
+    opacity: 0; transform: translateY(-8px);
+    transition: all 0.25s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.error { background: var(--danger); color: #fff; }
+  .toast.success { background: var(--success); color: #fff; }
+
+  .spinner {
+    display: inline-block; width: 14px; height: 14px;
+    border: 2px solid transparent; border-top-color: currentColor;
+    border-radius: 50%; animation: spin 0.6s linear infinite;
+    vertical-align: middle; margin-right: 5px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="dot" id="status-dot"></span>
+  <h1>高光谱图像压缩</h1>
+</header>
+
+<div class="main-container">
+
+  <!-- ═════ 左侧 ═════ -->
+  <aside class="controls" id="controls">
+    <label>1. 上传数据</label>
+    <div class="upload-zone" id="upload-zone" onclick="document.getElementById('file-input').click()">
+      <span id="upload-text">点击或拖拽上传 .mat 文件</span>
+    </div>
+    <input type="file" id="file-input" accept=".mat" hidden>
+
+    <div class="wl-row">
+      <span>波长文件 (可选):</span>
+      <input type="file" id="wl-file-input" accept=".txt">
+    </div>
+
+    <div class="info-tag">频段数: <span id="info-bands">--</span></div>
+    <div class="info-tag">空间尺寸: <span id="info-spatial">--</span></div>
+    <div class="info-tag" id="info-wl-tag" style="display:none">波长范围: <span id="info-wl"></span></div>
+
+    <hr>
+
+    <label>2. 选择降维方法</label>
+    <div class="method-row">
+      <div class="method-btn active" data-method="band_selection" onclick="selectMethod('band_selection')">波段选择</div>
+      <div class="method-btn" data-method="pca" onclick="selectMethod('pca')">PCA</div>
+      <div class="method-btn" data-method="svd" onclick="selectMethod('svd')">SVD</div>
+    </div>
+
+    <label>3. 压缩倍率</label>
+    <div class="level-row">
+      <div class="level-btn" data-level="light" onclick="selectLevel('light')">轻度</div>
+      <div class="level-btn" data-level="standard" onclick="selectLevel('standard')">标准</div>
+      <div class="level-btn" data-level="deep" onclick="selectLevel('deep')">深度</div>
+      <div class="level-btn" data-level="extreme" onclick="selectLevel('extreme')">极限</div>
+    </div>
+
+    <div class="custom-row" id="custom-row">
+      <select id="band-criterion">
+        <option value="variance">准则: 最大方差</option>
+        <option value="mutual_info">准则: 互信息</option>
+        <option value="correlation">准则: 最小冗余</option>
+      </select>
+      <input type="number" id="custom-n" placeholder="自定义频段数 (覆盖倍率)" min="1">
+    </div>
+
+    <hr>
+
+    <label>4. 执行压缩</label>
+    <button class="btn btn-primary" id="btn-compress" disabled onclick="doCompress()">开始压缩</button>
+    <button class="btn btn-download" id="btn-download" disabled onclick="doDownload()" style="display:none">下载压缩文件 (.mat)</button>
+  </aside>
+
+  <!-- ═════ 中间 ═════ -->
+  <div class="image-area" id="image-area">
+    <div class="image-compare">
+      <div class="image-half" id="half-orig">
+        <div class="half-label">原始图像</div>
+        <div class="placeholder" id="placeholder-orig">上传文件后合成预览</div>
+        <img id="img-orig" style="display:none" alt="原始" draggable="false">
+      </div>
+      <div class="image-half" id="half-comp">
+        <div class="half-label">压缩图像</div>
+        <div class="placeholder" id="placeholder-comp">压缩后自动显示</div>
+        <img id="img-comp" style="display:none" alt="压缩后" draggable="false">
+      </div>
+    </div>
+    <div class="spectrum-compare" id="spectrum-compare">
+      <canvas id="chart-spectrum"></canvas>
+    </div>
+  </div>
+
+  <!-- ═════ 右侧 ═════ -->
+  <aside class="analysis-panel" id="analysis-panel">
+    <h3>压缩统计</h3>
+    <div class="stats-cards" id="stats-cards">
+      <div class="stat-card"><div class="stat-label">原始频段</div><div class="stat-value" id="stat-orig">--</div></div>
+      <div class="stat-card"><div class="stat-label">压缩后频段</div><div class="stat-value" id="stat-comp">--</div></div>
+      <div class="stat-card"><div class="stat-label">压缩倍率</div><div class="stat-value" id="stat-ratio">--</div></div>
+      <div class="stat-card"><div class="stat-label">方差保留</div><div class="stat-value" id="stat-var">--</div></div>
+    </div>
+
+    <h3 id="chart-label1">方差解释率 (PCA/SVD)</h3>
+    <div class="chart-box"><canvas id="chart-variance"></canvas></div>
+
+    <h3 id="chart-label2">特征值 / 波段得分</h3>
+    <div class="chart-box"><canvas id="chart-eigen"></canvas></div>
+  </aside>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+//  状态管理
+// ═══════════════════════════════════════════════════════════════
+var state = {
+  fileId: null,
+  compId: null,
+  bands: 0, height: 0, width: 0,
+  wavelengths: [],
+  hasWavelengths: false,
+  method: 'band_selection',
+  level: 'light',
+  compressed: false,
+  charts: {},  // spectrum, variance, eigen
+};
+
+// ═══════════════════════════════════════════════════════════════
+//  Toast
+// ═══════════════════════════════════════════════════════════════
+var _toastTimer;
+function showToast(msg, type) {
+  var t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast ' + type + ' show';
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(function(){ t.className = 'toast'; }, 3000);
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  上传
+// ═══════════════════════════════════════════════════════════════
+var fileInput = document.getElementById('file-input');
+fileInput.addEventListener('change', function() {
+  if (fileInput.files.length) handleUpload(fileInput.files[0]);
+});
+
+var uz = document.getElementById('upload-zone');
+uz.addEventListener('dragover', function(e){ e.preventDefault(); uz.classList.add('drag-over'); });
+uz.addEventListener('dragleave', function(){ uz.classList.remove('drag-over'); });
+uz.addEventListener('drop', function(e){
+  e.preventDefault(); uz.classList.remove('drag-over');
+  if (e.dataTransfer.files.length) handleUpload(e.dataTransfer.files[0]);
+});
+
+async function handleUpload(file) {
+  if (!file.name.toLowerCase().endsWith('.mat')) { showToast('请上传 .mat 格式文件','error'); return; }
+  var ut = document.getElementById('upload-text');
+  ut.textContent = '解析中...';
+  uz.classList.remove('uploaded');
+
+  var fd = new FormData();
+  fd.append('file', file);
+  var wlInput = document.getElementById('wl-file-input');
+  if (wlInput.files.length) fd.append('wl_file', wlInput.files[0]);
+
+  try {
+    var r = await fetch('/upload', { method:'POST', body:fd });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.error||'上传失败');
+
+    state.fileId = d.file_id; state.compId = null; state.compressed = false;
+    state.bands = d.bands; state.height = d.height; state.width = d.width;
+    state.wavelengths = d.wavelengths; state.hasWavelengths = d.has_wavelengths || false;
+
+    document.getElementById('info-bands').textContent = d.bands;
+    document.getElementById('info-spatial').textContent = d.height + ' \u00d7 ' + d.width;
+    var wlTag = document.getElementById('info-wl-tag');
+    if (state.hasWavelengths) {
+      wlTag.style.display = 'flex';
+      document.getElementById('info-wl').textContent = d.wavelengths[0].toFixed(1)+' \u2013 '+d.wavelengths[d.wavelengths.length-1].toFixed(1)+' nm';
+    } else { wlTag.style.display = 'none'; }
+
+    uz.classList.add('uploaded');
+    ut.textContent = file.name + ' \u2714';
+
+    document.getElementById('btn-compress').disabled = false;
+    resetOutput();
+    showToast('文件加载成功','success');
+  } catch(e) { showToast(e.message,'error'); ut.textContent='点击或拖拽上传 .mat 文件'; }
+}
+
+function resetOutput() {
+  document.getElementById('img-orig').style.display = 'none';
+  document.getElementById('img-comp').style.display = 'none';
+  document.getElementById('placeholder-orig').style.display = '';
+  document.getElementById('placeholder-comp').style.display = '';
+  document.getElementById('btn-download').style.display = 'none';
+  document.getElementById('btn-download').disabled = true;
+  destroyCharts();
+  updateStats(false);
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  方法 / 倍率 选择
+// ═══════════════════════════════════════════════════════════════
+function selectMethod(m) {
+  state.method = m;
+  document.querySelectorAll('.method-btn').forEach(function(b){ b.classList.toggle('active', b.dataset.method===m); });
+  document.getElementById('custom-row').classList.toggle('show', m==='band_selection');
+}
+
+function selectLevel(l) {
+  state.level = l;
+  document.querySelectorAll('.level-btn').forEach(function(b){ b.classList.toggle('active', b.dataset.level===l); });
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  压缩
+// ═══════════════════════════════════════════════════════════════
+async function doCompress() {
+  if (!state.fileId) { showToast('请先上传文件','error'); return; }
+  var btn = document.getElementById('btn-compress');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>压缩中...';
+  setStatus('compressing');
+
+  var payload = {
+    file_id: state.fileId,
+    method: state.method,
+    level: state.level,
+    band_criterion: document.getElementById('band-criterion').value,
+  };
+  var cn = document.getElementById('custom-n').value;
+  if (cn) payload.custom_n_components = parseInt(cn);
+
+  try {
+    var r = await fetch('/compress', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(payload)
+    });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.error||'压缩失败');
+
+    state.compId = d.compressed_file_id;
+    state.compressed = true;
+    setStatus('done');
+
+    updateStats(true, d);
+    renderCharts(d);
+
+    // 自动合成 RGB 预览
+    await fetchRGB();
+
+    document.getElementById('btn-download').style.display = 'block';
+    document.getElementById('btn-download').disabled = false;
+    showToast('压缩完成: '+d.original_bands+' \u2192 '+d.compressed_bands+' 频段','success');
+  } catch(e) {
+    showToast(e.message,'error');
+    setStatus('idle');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '开始压缩';
+  }
+}
+
+function setStatus(s) {
+  var dot = document.getElementById('status-dot');
+  dot.className = 'dot';
+  if (s==='compressing') dot.classList.add('compressing');
+  if (s==='done') dot.classList.add('done');
+}
+
+function updateStats(has, d) {
+  document.getElementById('stat-orig').textContent = has ? d.original_bands : '--';
+  document.getElementById('stat-comp').textContent = has ? d.compressed_bands : '--';
+  document.getElementById('stat-ratio').textContent = has ? d.compression_ratio.toFixed(1)+'x' : '--';
+  document.getElementById('stat-var').textContent = (has && d.variance_retained != null) ? (d.variance_retained*100).toFixed(1)+'%' : '--';
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  RGB 预览
+// ═══════════════════════════════════════════════════════════════
+async function fetchRGB() {
+  if (!state.fileId || !state.compId) return;
+  try {
+    var n = state.bands;
+    var ri = Math.floor(n*0.75), gi = Math.floor(n*0.5), bi = Math.floor(n*0.25);
+    if (state.hasWavelengths) {
+      ri = closestWL(650); gi = closestWL(550); bi = closestWL(450);
+    }
+    var r = await fetch('/preview-rgb', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({orig_file_id:state.fileId, comp_file_id:state.compId, r:ri, g:gi, b:bi})
+    });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.error||'预览失败');
+
+    document.getElementById('img-orig').src = d.orig_image;
+    document.getElementById('img-orig').style.display = 'block';
+    document.getElementById('placeholder-orig').style.display = 'none';
+
+    document.getElementById('img-comp').src = d.comp_image;
+    document.getElementById('img-comp').style.display = 'block';
+    document.getElementById('placeholder-comp').style.display = 'none';
+  } catch(e) { showToast('RGB预览失败: '+e.message,'error'); }
+}
+
+function closestWL(target) {
+  var b=0,d=Infinity;
+  state.wavelengths.forEach(function(w,i){ var dd=Math.abs(w-target); if(dd<d){d=dd;b=i;} });
+  return b;
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  光谱曲线对比（点击图像触发）
+// ═══════════════════════════════════════════════════════════════
+function getImageDisplayRect(img) {
+  var rect = img.getBoundingClientRect();
+  var iw = img.naturalWidth, ih = img.naturalHeight;
+  if (!iw || !ih) return null;
+  var imgAspect = iw/ih, rectAspect = rect.width/rect.height;
+  var dispW, dispH, ox, oy;
+  if (imgAspect > rectAspect) { dispW=rect.width; dispH=rect.width/imgAspect; ox=0; oy=(rect.height-dispH)/2; }
+  else { dispH=rect.height; dispW=rect.height*imgAspect; oy=0; ox=(rect.width-dispW)/2; }
+  return { dispW:dispW, dispH:dispH, offsetX:ox, offsetY:oy, rect:rect };
+}
+
+document.getElementById('img-orig').addEventListener('click', async function(e) {
+  if (!state.fileId || !state.compId) return;
+  var img = e.target;
+  var dr = getImageDisplayRect(img);
+  if (!dr) return;
+  var cx = e.clientX - dr.rect.left - dr.offsetX;
+  var cy = e.clientY - dr.rect.top - dr.offsetY;
+  var x = Math.floor(cx / dr.dispW * img.naturalWidth);
+  var y = Math.floor(cy / dr.dispH * img.naturalHeight);
+  if (x<0||x>=state.width||y<0||y>=state.height) return;
+
+  try {
+    var r = await fetch('/preview-spectrum', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({file_id:state.fileId, comp_file_id:state.compId, x:x, y:y})
+    });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.error||'光谱获取失败');
+    renderSpectrumChart(d);
+  } catch(e) { showToast(e.message,'error'); }
+});
+
+// ═══════════════════════════════════════════════════════════════
+//  图表渲染
+// ═══════════════════════════════════════════════════════════════
+function destroyCharts() {
+  ['spectrum','variance','eigen'].forEach(function(k){
+    if (state.charts[k]) { state.charts[k].destroy(); state.charts[k]=null; }
+  });
+}
+
+function renderCharts(d) {
+  destroyCharts();
+  renderVarianceChart(d);
+  renderEigenChart(d);
+}
+
+function renderVarianceChart(d) {
+  var ctx = document.getElementById('chart-variance').getContext('2d');
+  var vr = d.variance_ratios;
+  if (!vr || !vr.length) {
+    state.charts.variance = new Chart(ctx, {type:'bar', data:{labels:[],datasets:[]}}); return;
+  }
+  var cum = [];
+  var s = 0;
+  vr.forEach(function(v){ s+=v; cum.push(parseFloat((s*100).toFixed(1))); });
+  state.charts.variance = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: vr.map(function(_,i){ return 'PC'+(i+1); }),
+      datasets: [
+        { label:'方差解释率 (%)', data: vr.map(function(v){ return parseFloat((v*100).toFixed(2)); }), backgroundColor:'rgba(88,166,255,0.5)', borderColor:'#58a6ff', borderWidth:1, yAxisID:'y' },
+        { label:'累积 (%)', data: cum, type:'line', borderColor:'#3fb950', borderWidth:2, pointRadius:2, fill:false, yAxisID:'y' },
+      ]
+    },
+    options: { responsive:true, maintainAspectRatio:false, animation:false,
+      plugins:{ legend:{ labels:{ color:'#8b949e', font:{size:10} } } },
+      scales:{ y:{ beginAtZero:true, max:100, ticks:{color:'#484f58'}, grid:{color:'rgba(48,54,61,0.5)'} },
+               x:{ ticks:{color:'#484f58',font:{size:9}}, grid:{color:'rgba(48,54,61,0.5)'} } } }
+  });
+}
+
+function renderEigenChart(d) {
+  var ctx = document.getElementById('chart-eigen').getContext('2d');
+  var lab = document.getElementById('chart-label2');
+  var vals = d.eigenvalues || d.band_scores || d.singular_values;
+  if (!vals || !vals.length) {
+    state.charts.eigen = new Chart(ctx, {type:'bar', data:{labels:[],datasets:[]}});
+    return;
+  }
+  var lbl = d.eigenvalues ? '特征值' : d.singular_values ? '奇异值' : '波段得分';
+  lab.textContent = lbl;
+  var labels = vals.map(function(_,i){ return (i+1)+''; });
+  if (d.selected_indices) {
+    labels = d.selected_indices.map(function(v){ return 'B'+(v+1); });
+  }
+  state.charts.eigen = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: labels,
+      datasets: [{ label: lbl, data: vals.map(function(v){ return parseFloat(v.toFixed(4)); }), backgroundColor:'rgba(240,136,62,0.5)', borderColor:'#f0883e', borderWidth:1 }]
+    },
+    options: { responsive:true, maintainAspectRatio:false, animation:false,
+      plugins:{ legend:{ labels:{ color:'#8b949e', font:{size:10} } } },
+      scales:{ y:{ ticks:{color:'#484f58'}, grid:{color:'rgba(48,54,61,0.5)'} },
+               x:{ ticks:{color:'#484f58', font:{size:8}}, grid:{color:'rgba(48,54,61,0.5)'} } } }
+  });
+}
+
+function renderSpectrumChart(d) {
+  if (state.charts.spectrum) { state.charts.spectrum.destroy(); state.charts.spectrum = null; }
+  var ctx = document.getElementById('chart-spectrum').getContext('2d');
+
+  var origPts = d.orig_wavelengths.map(function(w,i){ return {x:w, y:d.orig_spectrum[i]}; });
+  var compPts = d.comp_wavelengths.map(function(w,i){ return {x:w, y:d.comp_spectrum[i]}; });
+
+  state.charts.spectrum = new Chart(ctx, {
+    type: 'line',
+    data: {
+      datasets: [
+        { label:'原始光谱', data: origPts, borderColor:'#58a6ff', borderWidth:1.5, pointRadius:0, fill:false },
+        { label:'压缩后光谱', data: compPts, borderColor:'#3fb950', borderWidth:2, pointRadius:0, fill:false, borderDash:[6,3] },
+      ]
+    },
+    options: {
+      responsive:true, maintainAspectRatio:false, animation:false,
+      plugins:{ legend:{ labels:{ color:'#8b949e', font:{size:10} } }, title:{ display:true, text:'像素 ('+d.x+','+d.y+') 光谱对比', color:'#8b949e', font:{size:11} } },
+      scales:{
+        x:{ title:{ display:true, text:state.hasWavelengths?'波长 (nm)':'频段', color:'#8b949e' }, ticks:{color:'#484f58',font:{size:9}}, grid:{color:'rgba(48,54,61,0.5)'} },
+        y:{ title:{ display:true, text:'光谱值', color:'#8b949e' }, ticks:{color:'#484f58',font:{size:9}}, grid:{color:'rgba(48,54,61,0.5)'} }
+      }
+    }
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  下载
+// ═══════════════════════════════════════════════════════════════
+async function doDownload() {
+  if (!state.compId) { showToast('无压缩结果','error'); return; }
+  try {
+    var r = await fetch('/download', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({comp_file_id:state.compId})
+    });
+    if (!r.ok) { var ed = await r.json(); throw new Error(ed.error||'下载失败'); }
+    var blob = await r.blob();
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = 'compressed.mat'; a.click();
+    URL.revokeObjectURL(url);
+    showToast('下载完成','success');
+  } catch(e) { showToast(e.message,'error'); }
+}
+</script>
+
+</body>
+</html>
